@@ -180,7 +180,7 @@ func TestBundleWhereWithoutDeployments(t *testing.T) {
 			delete(m.bundles.synced, "bundledeployments")
 			m.bundles.apply(cluster.BundleEvent{Kind: cluster.BundleUnavailable, Resource: "bundledeployments",
 				Reason: cluster.BundleForbidden, Detail: "list bundledeployments denied"})
-		}, "no per-cluster detail (list bundledeployments denied)"},
+		}, "per-cluster detail unknown (list bundledeployments denied)"},
 		{"watched in one namespace", func(m *Model) {
 			m.bundles.synced["bundledeployments"] = "fleet-default"
 		}, "per-cluster detail only in fleet-default"},
@@ -300,7 +300,10 @@ func TestBundleKeysAndSelection(t *testing.T) {
 	}
 }
 
-func TestBundleDetailOverflowCountsTheRest(t *testing.T) {
+// The detail pane can't scroll, so what it cuts must be the healthy
+// clusters. These sort ahead of the failing edge-a and silent edge-b by
+// name.
+func TestBundleDetailOverflowCutsHealthyClusters(t *testing.T) {
 	m := bundlesModel(func(m *Model) {
 		for i := range 30 {
 			uid := types.UID(fmt.Sprintf("d-many-%d", i))
@@ -309,8 +312,108 @@ func TestBundleDetailOverflowCountsTheRest(t *testing.T) {
 				ClusterNamespace: "fleet-default", ClusterName: fmt.Sprintf("c-%02d", i), State: "Ready"}})
 		}
 	})
-	if out := plainView(m); !regexp.MustCompile(`\+\d+ more clusters`).MatchString(out) {
+	out := plainView(m)
+	if !regexp.MustCompile(`\+\d+ more clusters`).MatchString(out) {
 		t.Errorf("no overflow line:\n%s", out)
+	}
+	failing := strings.Index(out, "Deployed: install failed: timed out")
+	silent := strings.Index(out, "agent silent 14w")
+	healthy := strings.Index(out, "c-00")
+	if failing < 0 || silent < failing || (healthy >= 0 && healthy < silent) {
+		t.Errorf("targets not worst first (failing %d, silent %d, healthy %d):\n%s", failing, silent, healthy, out)
+	}
+}
+
+// Every watch the bundles lean on is accounted for until it has synced
+// everywhere: a Ready bundle can't vouch for agents nobody has listed.
+func TestBundleStripDisclosesCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Model)
+		want string
+	}{
+		{"still syncing", func(m *Model) {
+			for _, r := range []string{"bundledeployments", "clusters", "gitrepos"} {
+				delete(m.bundles.synced, r)
+			}
+		}, "partial: per-cluster detail still syncing · agent check-ins still syncing · repos still syncing"},
+		{"one namespace each", func(m *Model) {
+			m.bundles.synced["clusters"] = "fleet-default"
+			m.bundles.synced["gitrepos"] = "fleet-local"
+		}, "partial: agent check-ins only in fleet-default · repos only in fleet-local"},
+		{"unavailable", func(m *Model) {
+			delete(m.bundles.synced, "clusters")
+			m.bundles.apply(cluster.BundleEvent{Kind: cluster.BundleUnavailable, Resource: "clusters", Reason: cluster.BundleNoAPI})
+		}, "partial: agent check-ins unknown (not served)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if out := plainView(bundlesModel(tc.edit)); !strings.Contains(out, tc.want) {
+				t.Errorf("missing %q in:\n%s", tc.want, out)
+			}
+		})
+	}
+	if out := plainView(bundlesModel(nil)); strings.Contains(out, "partial:") {
+		t.Errorf("full coverage reported as partial:\n%s", out)
+	}
+}
+
+// Failing repos give way to the warnings, and the ones that don't fit
+// are still named.
+func TestBundleStripKeepsWarningsOverRepos(t *testing.T) {
+	m := bundlesModel(func(m *Model) {
+		delete(m.bundles.synced, "clusters")
+		for i := range 20 {
+			uid := types.UID(fmt.Sprintf("g-bad-%d", i))
+			m.bundles.apply(cluster.BundleEvent{UID: uid, GitRepo: &cluster.GitRepo{UID: uid,
+				Namespace: "fleet-local", Name: fmt.Sprintf("bad-%02d", i), Error: true, Message: "auth failed"}})
+		}
+	})
+	strip := m.bundleStrip(time.Now(), 200, 5)
+	plain := make([]string, len(strip))
+	for i, l := range strip {
+		plain[i] = ansiRE.ReplaceAllString(l, "")
+	}
+	if len(strip) != 5 ||
+		!strings.Contains(plain[0], "agents silent: edge-b") ||
+		!strings.Contains(plain[1], "repo fleet-local/bad-00: auth failed") ||
+		!strings.Contains(plain[2], "repo fleet-local/bad-01: auth failed") ||
+		!strings.Contains(plain[3], "19 more repos failing: fleet-local/bad-02 · fleet-local/bad-03") ||
+		!strings.Contains(plain[4], "partial: agent check-ins still syncing") {
+		t.Fatalf("strip:\n%s", strings.Join(plain, "\n"))
+	}
+
+	for limit, want := range map[int][]string{
+		0: nil,
+		1: {"agents silent"},
+		2: {"agents silent", "partial:"},
+		3: {"agents silent", "21 repos failing: fleet-local/bad-00", "partial:"},
+	} {
+		got := m.bundleStrip(time.Now(), 200, limit)
+		if len(got) != len(want) {
+			t.Fatalf("limit %d: %d lines", limit, len(got))
+		}
+		for i, w := range want {
+			if !strings.Contains(ansiRE.ReplaceAllString(got[i], ""), w) {
+				t.Errorf("limit %d line %d = %q, want %q", limit, i, got[i], w)
+			}
+		}
+	}
+
+	// Room to spare: every failing repo, then the healthy ones; the
+	// healthy line goes first when there isn't.
+	full := bundlesModel(nil)
+	if got := full.bundleStrip(time.Now(), 200, 10); len(got) != 3 || !strings.Contains(got[2], "repos platform @0123456") {
+		t.Errorf("strip with room: %q", got)
+	}
+	if got := full.bundleStrip(time.Now(), 200, 2); len(got) != 2 || !strings.Contains(got[1], "repo fleet-local/infra") {
+		t.Errorf("strip without room for healthy repos: %q", got)
+	}
+	for _, mm := range []Model{m, full} {
+		for limit := range 25 {
+			if got := mm.bundleStrip(time.Now(), 200, limit); len(got) > limit {
+				t.Fatalf("limit %d: %d lines", limit, len(got))
+			}
+		}
 	}
 }
 

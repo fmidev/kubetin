@@ -145,6 +145,18 @@ func (t bundleTarget) silent(now time.Time) bool {
 	return t.agentKnown && agentSilent(t.agent, now)
 }
 
+// rank orders a bundle's targets as the table orders bundles, worst
+// first, so the detail pane's overflow hides healthy clusters.
+func (t bundleTarget) rank(now time.Time) int {
+	switch {
+	case t.deploy.State != "Ready":
+		return bundleRank(t.deploy.State)
+	case t.silent(now):
+		return bundleStateRanks["Stale"]
+	}
+	return bundleStateRanks["Ready"]
+}
+
 // bundleView is a Bundle as the table shows it.
 type bundleView struct {
 	state string
@@ -173,10 +185,14 @@ func (idx bundleIndex) view(b cluster.Bundle, now time.Time) bundleView {
 			v.targets = append(v.targets, t)
 		}
 		sort.Slice(v.targets, func(i, j int) bool {
-			if v.targets[i].name != v.targets[j].name {
-				return v.targets[i].name < v.targets[j].name
+			a, b := v.targets[i], v.targets[j]
+			if ra, rb := a.rank(now), b.rank(now); ra != rb {
+				return ra > rb
 			}
-			return v.targets[i].deploy.UID < v.targets[j].deploy.UID
+			if a.name != b.name {
+				return a.name < b.name
+			}
+			return a.deploy.UID < b.deploy.UID
 		})
 		for _, t := range v.targets {
 			if t.silent(now) || t.deploy.State != "Ready" {
@@ -338,14 +354,16 @@ func repoTrouble(r cluster.GitRepo) string {
 	return ""
 }
 
-// bundleStrip is what the table can't say per bundle: silent agents,
-// failing GitRepos, and which parts of the picture are missing.
-func (m Model) bundleStrip(now time.Time, width int) []string {
+// bundleStrip is what the table can't say per bundle, in at most limit
+// lines: silent agents, failing GitRepos, and which parts of the picture
+// are missing. Repos give way first: the warnings say what the rest of
+// the screen can't be trusted on.
+func (m Model) bundleStrip(now time.Time, width, limit int) []string {
 	th := m.Theme
 	line := func(style lipgloss.Style, s string) string {
 		return style.Render(truncate(" "+cleanDetail(s), width))
 	}
-	var out []string
+	var agents, coverage []string
 
 	var silent []cluster.BundleCluster
 	for _, c := range m.bundles.clusters {
@@ -367,8 +385,33 @@ func (m Model) bundleStrip(now time.Time, width int) []string {
 			}
 			parts[i] = name + " " + age
 		}
-		out = append(out, line(th.StatusWrn, "⚠ agents silent: "+strings.Join(parts, " · ")+
+		agents = append(agents, line(th.StatusWrn, "⚠ agents silent: "+strings.Join(parts, " · ")+
 			" — their bundles show the state last reported"))
+	}
+
+	var gaps []string
+	if ns := m.bundles.synced["bundles"]; ns != "" {
+		gaps = append(gaps, "bundles only in "+ns)
+	}
+	for _, r := range []struct{ resource, what string }{
+		{"bundledeployments", "per-cluster detail"},
+		{"clusters", "agent check-ins"},
+		{"gitrepos", "repos"},
+	} {
+		ns, synced := m.bundles.synced[r.resource]
+		ev, unavailable := m.bundles.unavailable[r.resource]
+		switch {
+		case synced && ns != "":
+			gaps = append(gaps, r.what+" only in "+ns)
+		case synced:
+		case unavailable:
+			gaps = append(gaps, r.what+" unknown ("+bundleUnavailableText(ev)+")")
+		default:
+			gaps = append(gaps, r.what+" still syncing")
+		}
+	}
+	if len(gaps) > 0 {
+		coverage = append(coverage, line(th.Dim, "partial: "+strings.Join(gaps, " · ")))
 	}
 
 	repos := make([]cluster.GitRepo, 0, len(m.bundles.repos))
@@ -381,41 +424,40 @@ func (m Model) bundleStrip(now time.Time, width int) []string {
 		}
 		return repos[i].Name < repos[j].Name
 	})
-	var healthy []string
+	var failing, failingRefs, healthy []string
 	for _, r := range repos {
 		at := r.Name
 		if r.Commit != "" {
 			at += " @" + shortCommit(r.Commit)
 		}
 		if trouble := repoTrouble(r); trouble != "" {
-			out = append(out, line(th.StatusBad, "✕ repo "+r.Namespace+"/"+at+": "+trouble))
+			failing = append(failing, line(th.StatusBad, "✕ repo "+r.Namespace+"/"+at+": "+trouble))
+			failingRefs = append(failingRefs, r.Namespace+"/"+r.Name)
 			continue
 		}
 		healthy = append(healthy, at)
 	}
-	if len(healthy) > 0 {
-		out = append(out, line(th.Dim, "repos "+strings.Join(healthy, " · ")))
-	}
 
-	var gaps []string
-	if ns := m.bundles.synced["bundles"]; ns != "" {
-		gaps = append(gaps, "bundles only in "+ns)
+	room := limit - len(agents) - len(coverage)
+	if room < 0 {
+		return append(agents, coverage...)[:limit]
 	}
-	if ns, ok := m.bundles.synced["bundledeployments"]; ok && ns != "" {
-		gaps = append(gaps, "per-cluster detail only in "+ns)
-	} else if ev, ok := m.bundles.unavailable["bundledeployments"]; ok {
-		gaps = append(gaps, "no per-cluster detail ("+bundleUnavailableText(ev)+")")
+	repoLines := failing
+	switch {
+	case len(failing) > room && room > 0:
+		shown, rest := failing[:room-1], failingRefs[room-1:]
+		more := fmt.Sprintf("✕ %d more repos failing: ", len(rest))
+		if len(shown) == 0 {
+			more = fmt.Sprintf("✕ %d repos failing: ", len(rest))
+		}
+		repoLines = append(shown, line(th.StatusBad, more+strings.Join(rest, " · ")))
+	case len(failing) > room:
+		repoLines = nil
+	case len(healthy) > 0 && len(failing) < room:
+		repoLines = append(repoLines, line(th.Dim, "repos "+strings.Join(healthy, " · ")))
 	}
-	if ev, ok := m.bundles.unavailable["clusters"]; ok {
-		gaps = append(gaps, "agent check-ins unknown ("+bundleUnavailableText(ev)+")")
-	}
-	if ev, ok := m.bundles.unavailable["gitrepos"]; ok {
-		gaps = append(gaps, "repos unknown ("+bundleUnavailableText(ev)+")")
-	}
-	if len(gaps) > 0 {
-		out = append(out, line(th.Dim, "partial: "+strings.Join(gaps, " · ")))
-	}
-	return out
+	out := append(agents, repoLines...)
+	return append(out, coverage...)
 }
 
 // bundleColumns in display order. BUNDLE never drops, then STATE and
@@ -435,10 +477,7 @@ func (m Model) renderBundlesView(height, width int) string {
 		return m.bundlesPending(width)
 	}
 	idx, now := m.bundleIndex(), time.Now()
-	strip := m.bundleStrip(now, width)
-	if limit := height / 4; len(strip) > limit {
-		strip = strip[:limit]
-	}
+	strip := m.bundleStrip(now, width, height/4)
 	rest := height - len(strip)
 	var detail []string
 	if b, ok := m.bundles.items[m.cursor]; ok && rest >= 14 {

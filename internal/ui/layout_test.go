@@ -582,6 +582,14 @@ func TestViewFitsCanvas(t *testing.T) {
 				m.bundles.apply(cluster.BundleEvent{UID: uid, Cluster: &cluster.BundleCluster{UID: uid, Name: string(uid)}})
 			}
 		})},
+		{"bundles/many-failing-repos", 80, 24, ViewBundles, bundlesFixture(func(m *Model) {
+			delete(m.bundles.synced, "gitrepos")
+			for i := range 30 {
+				uid := types.UID(fmt.Sprintf("g-bad-%d", i))
+				m.bundles.apply(cluster.BundleEvent{UID: uid, GitRepo: &cluster.GitRepo{UID: uid,
+					Namespace: "fleet-local", Name: fmt.Sprintf("bad-%02d", i), Error: true, Message: strings.Repeat("auth failed ", 20)}})
+			}
+		})},
 		{"help-over-bundles", 120, 40, ViewBundles, bundlesFixture(func(m *Model) { m.helpOpen = true })},
 		{"actions-over-bundles", 120, 40, ViewBundles, bundlesFixture(func(m *Model) {
 			m.actionMenu.open = true
