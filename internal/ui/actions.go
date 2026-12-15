@@ -186,6 +186,7 @@ func rbacProbeSet() []rbacProbe {
 		{"Services", "Delete", "delete", "", "services"},
 		{"Ingresses", "Delete", "delete", "networking.k8s.io", "ingresses"},
 		{"Namespaces", "Delete", "delete", "", "namespaces"},
+		{"Bundles", "Events (list)", "list", "", "events"},
 	}
 }
 
