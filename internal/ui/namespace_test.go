@@ -287,3 +287,24 @@ func TestNamespaceHeaderDropsLabelsWhenNarrow(t *testing.T) {
 		t.Errorf("LABELS should be dropped at 55 cells, got:\n%s", narrow)
 	}
 }
+
+// The picker collects from every cached resource map. A Fleet
+// workspace namespace holds bundles but typically no pods, and a
+// service-only or ingress-only namespace exists just the same — each
+// of those views' namespace filters is unreachable without its map.
+func TestNsPickerOffersEveryResourceNamespace(t *testing.T) {
+	m := New("alpha", model.NewStore(), []string{"alpha"})
+	m.bundles.items["b-ws"] = cluster.Bundle{Namespace: "fleet-workspace-only", Name: "x", UID: "b-ws"}
+	m.services["s-ws"] = serviceRow{UID: "s-ws", Namespace: "svc-only-ns", Name: "x"}
+	m.ingresses["i-ws"] = ingressRow{UID: "i-ws", Namespace: "ing-only-ns", Name: "x"}
+	m.openNsPicker()
+	got := map[string]bool{}
+	for _, o := range m.nsPickerOptions {
+		got[o] = true
+	}
+	for _, want := range []string{"fleet-workspace-only", "svc-only-ns", "ing-only-ns"} {
+		if !got[want] {
+			t.Errorf("%q missing from picker options %v", want, m.nsPickerOptions)
+		}
+	}
+}

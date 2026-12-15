@@ -1064,7 +1064,7 @@ func (m *Model) openNsPicker() {
 	// Collect namespaces from every cached resource map, not just
 	// pods. A deployment in `cicd` with no pods present should still
 	// be reachable through the picker; same for namespaces that only
-	// have events.
+	// have events, services, ingresses, or bundles.
 	seen := map[string]struct{}{}
 	for _, p := range m.pods {
 		seen[p.Namespace] = struct{}{}
@@ -1076,6 +1076,17 @@ func (m *Model) openNsPicker() {
 		if e.Namespace != "" {
 			seen[e.Namespace] = struct{}{}
 		}
+	}
+	for _, s := range m.services {
+		seen[s.Namespace] = struct{}{}
+	}
+	for _, i := range m.ingresses {
+		seen[i.Namespace] = struct{}{}
+	}
+	// Fleet workspace namespaces hold bundles but typically no pods,
+	// so the bundles view's namespace filter needs them here.
+	for _, b := range m.bundles.items {
+		seen[b.Namespace] = struct{}{}
 	}
 	delete(seen, "")
 	opts := make([]string, 0, len(seen)+1)
