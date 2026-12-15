@@ -434,3 +434,70 @@ func TestBundleOrderFollowsAnAgentGoingSilent(t *testing.T) {
 		t.Fatalf("order after silence = %v", got)
 	}
 }
+
+// Fleet's bundle status lags its deployments: while the controller
+// catches up, a bundle can still claim Ready over a target that is
+// ErrApplied right now. The table is worst-first, so the live target
+// state has to win — otherwise the broken bundle sinks to the bottom.
+func TestBundleStateFollowsAFailingTarget(t *testing.T) {
+	m := bundlesModel(func(m *Model) {
+		b := m.bundles.items["b-agent"]
+		b.State = "Ready"
+		b.Summary = bundleSummary(1, 1)
+		m.bundles.items["b-agent"] = b
+		d := m.bundles.deployments["d-7"] // b-agent's only target, on c-edge-a
+		d.State = "ErrApplied"
+		m.bundles.deployments["d-7"] = d
+	})
+	v := m.bundleIndex().view(m.bundles.items["b-agent"], time.Now())
+	if v.state != "ErrApplied" || !v.problem {
+		t.Fatalf("got state=%q problem=%v, want ErrApplied with a problem", v.state, v.problem)
+	}
+	order := m.visibleUIDs()
+	if slices.Index(order, "b-agent") > slices.Index(order, "b-dns") {
+		t.Fatalf("a failing target did not lift its bundle above Stale: %v", order)
+	}
+}
+
+// The silent-agents line prints DisplayName when set, so it must sort
+// on the name it prints — resource names order differently.
+func TestSilentAgentsSortedAsDisplayed(t *testing.T) {
+	now := time.Now()
+	m := New("alpha", model.NewStore(), []string{"alpha"})
+	m.width, m.height = 200, 40
+	for _, c := range []cluster.BundleCluster{
+		{Namespace: "fleet-default", Name: "zulu", UID: "c-z", DisplayName: "Alpha", AgentLastSeen: now.Add(-2 * time.Hour)},
+		{Namespace: "fleet-default", Name: "alpha", UID: "c-a", DisplayName: "Zulu", AgentLastSeen: now.Add(-3 * time.Hour)},
+	} {
+		m.bundles.apply(cluster.BundleEvent{UID: c.UID, Cluster: &c})
+	}
+	strip := m.bundleStrip(now, 200, 4)
+	if len(strip) == 0 {
+		t.Fatal("no strip lines")
+	}
+	plain := ansiRE.ReplaceAllString(strip[0], "")
+	if !strings.Contains(plain, "agents silent") {
+		t.Fatalf("first strip line is not the agents line: %q", plain)
+	}
+	if strings.Index(plain, "Alpha") > strings.Index(plain, "Zulu") {
+		t.Errorf("agents line not in displayed order: %q", plain)
+	}
+}
+
+// WHERE flags a target because Fleet hasn't reported its state yet;
+// the detail row has to explain that instead of showing a bare dash.
+func TestDetailExplainsUnreportedState(t *testing.T) {
+	m := bundlesModel(func(m *Model) {
+		m.bundles.apply(cluster.BundleEvent{UID: "b-pending", Bundle: &cluster.Bundle{
+			Namespace: "fleet-default", Name: "brand-new", UID: "b-pending"}})
+		m.bundles.apply(cluster.BundleEvent{UID: "d-pending", Deployment: &cluster.BundleDeployment{
+			UID: "d-pending", Namespace: "cluster-c-edge-a", Name: "brand-new",
+			BundleNamespace: "fleet-default", BundleName: "brand-new",
+			ClusterNamespace: "fleet-default", ClusterName: "c-edge-a"}})
+		m.cursor = "b-pending"
+	})
+	out := plainView(m)
+	if !strings.Contains(out, "no status reported yet") {
+		t.Errorf("detail doesn't explain the unreported state:\n%s", out)
+	}
+}

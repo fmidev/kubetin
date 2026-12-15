@@ -175,6 +175,7 @@ func (idx bundleIndex) view(b cluster.Bundle, now time.Time) bundleView {
 		v.ready = fmt.Sprintf("%d/%d", b.Summary.Ready, b.Summary.DesiredReady)
 	}
 	silent := false
+	worst := ""
 	if idx.perCluster {
 		for _, d := range idx.targets[bundleKey{b.Namespace, b.Name}] {
 			t := bundleTarget{name: d.ClusterName, deploy: d}
@@ -199,6 +200,9 @@ func (idx bundleIndex) view(b cluster.Bundle, now time.Time) bundleView {
 				v.where = append(v.where, t.name)
 			}
 			silent = silent || t.silent(now)
+			if s := t.deploy.State; s != "" && s != "Ready" && (worst == "" || bundleRank(s) > bundleRank(worst)) {
+				worst = s
+			}
 		}
 	} else {
 		for _, r := range b.Summary.NonReady {
@@ -213,6 +217,14 @@ func (idx bundleIndex) view(b cluster.Bundle, now time.Time) bundleView {
 	}
 	v.state = bundleState(b, silent)
 	v.rank = bundleRank(v.state)
+	// Fleet's bundle status lags the BundleDeployments this watch
+	// already holds: while its controller catches up, a failing target
+	// can sit under a bundle that still claims Ready — and a worst-first
+	// table would sink it. The live target state wins. An empty target
+	// state is Fleet reporting nothing, not failing, so it doesn't qualify.
+	if worst != "" && v.rank < bundleRank(worst) {
+		v.state, v.rank = worst, bundleRank(worst)
+	}
 	return v
 }
 
@@ -372,13 +384,18 @@ func (m Model) bundleStrip(now time.Time, width, limit int) []string {
 		}
 	}
 	if len(silent) > 0 {
-		sort.Slice(silent, func(i, j int) bool { return silent[i].Name < silent[j].Name })
+		// Sort on the name the line prints: resource names and Rancher
+		// display names order differently.
+		label := func(c cluster.BundleCluster) string {
+			if c.DisplayName != "" {
+				return c.DisplayName
+			}
+			return c.Name
+		}
+		sort.Slice(silent, func(i, j int) bool { return label(silent[i]) < label(silent[j]) })
 		parts := make([]string, len(silent))
 		for i, c := range silent {
-			name := c.Name
-			if c.DisplayName != "" {
-				name = c.DisplayName
-			}
+			name := label(c)
 			age := "never"
 			if !c.AgentLastSeen.IsZero() {
 				age = formatAge(c.AgentLastSeen)
@@ -623,7 +640,13 @@ func (m Model) renderBundleDetail(b cluster.Bundle, v bundleView, idx bundleInde
 			}
 			why, whyStyle := targetWhy(t, now), th.Base
 			if why == "" {
-				why, whyStyle = "—", th.Dim
+				if state == "—" {
+					// WHERE flags this target because Fleet hasn't
+					// reported its state yet; the row has to say so.
+					why, whyStyle = "no status reported yet", th.Dim
+				} else {
+					why, whyStyle = "—", th.Dim
+				}
 			}
 			release := cleanDetail(d.Release)
 			if release == "" {
