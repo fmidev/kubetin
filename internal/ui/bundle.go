@@ -229,13 +229,19 @@ func (idx bundleIndex) view(b cluster.Bundle, now time.Time) bundleView {
 }
 
 // bundleState is Fleet's state for b, except where Fleet's own claim
-// can't be trusted: a Ready computed for an older spec, or reported by
-// an agent that has since gone silent.
+// can't be trusted: a Ready computed for an older spec, reported by
+// an agent that has since gone silent, or contradicted by a known 0/0
+// summary.
 func bundleState(b cluster.Bundle, silent bool) string {
 	switch {
 	case b.State != "":
 		if b.State != "Ready" {
 			return b.State
+		}
+		// The count is a fact, the state a derived claim: a known 0/0
+		// summary is No targets whatever Fleet asserts.
+		if b.Summary.Known && b.Summary.DesiredReady == 0 {
+			return "No targets"
 		}
 	case !b.Summary.Known:
 		return "Unknown"

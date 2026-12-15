@@ -140,6 +140,8 @@ func TestBundleStateDerivation(t *testing.T) {
 		{"targets nothing", cluster.Bundle{Summary: bundleSummary(0, 0)}, false, "No targets"},
 		{"short of ready without a state", cluster.Bundle{Summary: bundleSummary(2, 1)}, false, "NotReady"},
 		{"ready", cluster.Bundle{Summary: bundleSummary(2, 2)}, false, "Ready"},
+		{"explicit ready with no targets", cluster.Bundle{State: "Ready", Summary: bundleSummary(0, 0)}, false, "No targets"},
+		{"no targets are not stale", cluster.Bundle{State: "Ready", Summary: bundleSummary(0, 0)}, true, "No targets"},
 		{"ready for an older spec", cluster.Bundle{Summary: bundleSummary(1, 1), Generation: 3, ObservedGeneration: 2}, false, "Updating"},
 		{"ready from a silent agent", cluster.Bundle{State: "Ready", Summary: bundleSummary(1, 1)}, true, "Stale"},
 	} {
