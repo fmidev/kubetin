@@ -200,6 +200,7 @@ const (
 	actionAllowed actionStatus = iota
 	actionPending              // SSAR dispatched, awaiting reply
 	actionDenied
+	actionUndecided // review returned; no authorizer decided (CanI Err)
 )
 
 // actionItem pairs an Action with its render-time RBAC status. The
@@ -375,7 +376,7 @@ func (m Model) actionRow(i int, it actionItem, innerW, statusAt int) string {
 		if it.Action.destructive() {
 			style = m.Theme.StatusBad
 		}
-	case actionPending, actionDenied:
+	case actionPending, actionDenied, actionUndecided:
 		style = m.Theme.Dim
 	}
 
@@ -391,6 +392,10 @@ func (m Model) actionRow(i int, it actionItem, innerW, statusAt int) string {
 		body += m.Theme.Dim.Render("…")
 	case actionDenied:
 		body += m.Theme.StatusBad.Render("✗")
+	case actionUndecided:
+		// Same glyph the RBAC overlay uses for an undecided review —
+		// the action might still be allowed, so it must not read as ✗.
+		body += m.Theme.StatusWrn.Render("!")
 	}
 
 	// Final pad-to-innerW so renderSelected paints the highlight all

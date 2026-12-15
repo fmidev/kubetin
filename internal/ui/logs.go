@@ -1059,7 +1059,7 @@ func (m Model) openLogsForCursorKey() (tea.Model, tea.Cmd) {
 		// Only a *cached* denial refuses. An unknown permission stays
 		// optimistic: that request is what populates the cache.
 		key := cluster.PermissionKey(m.WatchedContext, "get", "", "pods/log", ref.Namespace)
-		if st, ok := m.permissions[key]; ok && !st.Allowed {
+		if st, ok := m.permissions[key]; ok && st.denied() {
 			return m.logsDeniedToast(st.Reason)
 		}
 		return m.openLogsForCursor(ref)

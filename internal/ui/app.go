@@ -80,6 +80,11 @@ type permState struct {
 	Err     string
 }
 
+// denied reports whether the review decided "no". An Err is a review
+// no authorizer decided — it must not read as a denial (see
+// Supervisor.CanI), so it stays optimistic like an uncached permission.
+func (p permState) denied() bool { return p.Err == "" && !p.Allowed }
+
 // DeleteResultMsg is fired when a Delete call returns.
 type DeleteResultMsg cluster.DeleteResult
 
@@ -1163,9 +1168,12 @@ func (m Model) classifiedActions(ref cluster.DescribeRef) []actionItem {
 		}
 		key := cluster.PermissionKey(m.WatchedContext, av.Verb, av.Group, av.Resource, ref.Namespace)
 		if state, ok := m.permissions[key]; ok {
-			if state.Allowed {
+			switch {
+			case state.Allowed:
 				out = append(out, actionItem{Action: a, Status: actionAllowed})
-			} else {
+			case state.Err != "":
+				out = append(out, actionItem{Action: a, Status: actionUndecided, Reason: state.Err})
+			default:
 				out = append(out, actionItem{Action: a, Status: actionDenied, Reason: state.Reason})
 			}
 			continue

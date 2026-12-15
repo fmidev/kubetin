@@ -6,11 +6,12 @@ import (
 	"github.com/fmidev/kubetin/internal/cluster"
 )
 
-// TestClassifiedActions covers the four states the action menu can put
-// a row into: allowed (cache hit, true), denied (cache hit, false),
-// pending (cache miss with an in-flight SSAR), and unknown (cache miss,
-// no SSAR yet — also rendered as pending so the user sees the menu
-// resolving instead of a silent blank).
+// TestClassifiedActions covers the states the action menu can put a
+// row into: allowed (cache hit, true), denied (cache hit, false),
+// pending (cache miss with an in-flight or absent SSAR), and undecided
+// (review returned, no authorizer decided — must never read as a
+// denial). A cache miss with no SSAR yet renders as pending too, so the
+// user sees the menu resolving instead of a silent blank.
 func TestClassifiedActions(t *testing.T) {
 	m := New("alpha", nil, []string{"alpha"})
 	ref := cluster.DescribeRef{
@@ -19,11 +20,15 @@ func TestClassifiedActions(t *testing.T) {
 	}
 
 	// Seed the cache: Logs allowed, Exec denied (with reason), Delete
-	// pending (in-flight). Events left absent — should classify pending.
+	// pending (in-flight), Events decided by no authorizer (Err).
 	m.permissions[cluster.PermissionKey("alpha", "get", "", "pods/log", "default")] = permState{Allowed: true}
 	m.permissions[cluster.PermissionKey("alpha", "create", "", "pods/exec", "default")] = permState{
 		Allowed: false,
 		Reason:  "forbidden: pods/exec",
+	}
+	m.permissions[cluster.PermissionKey("alpha", "list", "", "events", "default")] = permState{
+		Allowed: false,
+		Err:     "evaluation error: webhook failed",
 	}
 	m.permissionsInFlight[cluster.PermissionKey("alpha", "delete", "", "pods", "default")] = struct{}{}
 
@@ -34,7 +39,7 @@ func TestClassifiedActions(t *testing.T) {
 		ActDescribe:  actionAllowed, // ungated
 		ActLogs:      actionAllowed,
 		ActExec:      actionDenied,
-		ActEvents:    actionPending, // not in cache and not in flight → still pending UX-wise
+		ActEvents:    actionUndecided, // review returned; no authorizer decided
 		ActDelete:    actionPending,
 	}
 
@@ -59,6 +64,11 @@ func TestClassifiedActions(t *testing.T) {
 	// it; nothing else in the test cares about Reason.
 	if gotByAction[ActExec].Reason != "forbidden: pods/exec" {
 		t.Errorf("denied Reason = %q, want %q", gotByAction[ActExec].Reason, "forbidden: pods/exec")
+	}
+	// The undecided row carries the Err text as its explanation — the
+	// "!" glyph alone would leave the user guessing.
+	if gotByAction[ActEvents].Reason != "evaluation error: webhook failed" {
+		t.Errorf("undecided Reason = %q, want the Err text", gotByAction[ActEvents].Reason)
 	}
 }
 

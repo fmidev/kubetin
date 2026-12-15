@@ -183,7 +183,7 @@ func (m *Model) startDashboardLogsTail(tail int) tea.Cmd {
 		m.resetDashboardLogs("no pod available to stream logs from")
 		return nil
 	}
-	if st, ok := m.permissions[cluster.PermissionKey(m.WatchedContext, "get", "", "pods/log", ref.Namespace)]; ok && !st.Allowed {
+	if st, ok := m.permissions[cluster.PermissionKey(m.WatchedContext, "get", "", "pods/log", ref.Namespace)]; ok && st.denied() {
 		m.resetDashboardLogs("no permission to read pod logs (get pods/log)")
 		return nil
 	}
