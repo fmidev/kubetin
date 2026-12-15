@@ -363,6 +363,18 @@ func repoTrouble(r cluster.GitRepo) string {
 		}
 		return cleanDetail(r.Message)
 	}
+	// Fleet v0.13 copies a failing bundle's Ready condition onto the
+	// GitRepo without setting display.error. A rendering failure — no
+	// bundle deployments exist, so the table has nothing to show — lives
+	// only in that condition.
+	for _, c := range r.Conditions {
+		if c.Type == "Ready" && c.Status == "False" {
+			if c.Message == "" {
+				return "not ready"
+			}
+			return cleanDetail("Ready: " + c.Message)
+		}
+	}
 	return ""
 }
 

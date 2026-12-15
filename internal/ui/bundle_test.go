@@ -501,3 +501,27 @@ func TestDetailExplainsUnreportedState(t *testing.T) {
 		t.Errorf("detail doesn't explain the unreported state:\n%s", out)
 	}
 }
+
+// Fleet v0.13 copies a failing bundle's Ready condition onto the
+// GitRepo without setting display.error: a rendering failure — no
+// bundle deployments exist for the table to show — lives only there.
+func TestRepoTroubleCatchesReadyFalseOnly(t *testing.T) {
+	r := cluster.GitRepo{Namespace: "fleet-default", Name: "platform",
+		Conditions: []cluster.BundleCondition{{Type: "Ready", Status: "False",
+			Message: "error looking up GitRepository"}}}
+	if got := repoTrouble(r); !strings.Contains(got, "error looking up GitRepository") {
+		t.Errorf("repoTrouble = %q, want the Ready message", got)
+	}
+	// A repo whose deployments fail carries the story on display.error;
+	// that stays the preferred explanation.
+	r.Error, r.Message = true, "install failed"
+	if got := repoTrouble(r); got != "install failed" {
+		t.Errorf("repoTrouble = %q, want the display message", got)
+	}
+	// Ready is healthy.
+	r = cluster.GitRepo{Name: "platform",
+		Conditions: []cluster.BundleCondition{{Type: "Ready", Status: "True"}}}
+	if got := repoTrouble(r); got != "" {
+		t.Errorf("repoTrouble = %q, want healthy", got)
+	}
+}
