@@ -89,6 +89,9 @@ func actionsFor(kind string) []Action {
 		// Project routes through the project.openshift.io API but the
 		// user-facing operations are identical.
 		return []Action{ActSetNamespace, ActDescribe, ActEvents, ActDelete}
+	case "Bundle":
+		// Read-only for now: Fleet owns the bundle, its GitRepo makes it.
+		return []Action{ActDescribe, ActEvents}
 	}
 	return []Action{ActDescribe}
 }
@@ -183,6 +186,7 @@ func rbacProbeSet() []rbacProbe {
 		{"Services", "Delete", "delete", "", "services"},
 		{"Ingresses", "Delete", "delete", "networking.k8s.io", "ingresses"},
 		{"Namespaces", "Delete", "delete", "", "namespaces"},
+		{"Bundles", "Events (list)", "list", "", "events"},
 	}
 }
 
@@ -197,6 +201,7 @@ const (
 	actionAllowed actionStatus = iota
 	actionPending              // SSAR dispatched, awaiting reply
 	actionDenied
+	actionUndecided // review returned; no authorizer decided (CanI Err)
 )
 
 // actionItem pairs an Action with its render-time RBAC status. The
@@ -372,7 +377,7 @@ func (m Model) actionRow(i int, it actionItem, innerW, statusAt int) string {
 		if it.Action.destructive() {
 			style = m.Theme.StatusBad
 		}
-	case actionPending, actionDenied:
+	case actionPending, actionDenied, actionUndecided:
 		style = m.Theme.Dim
 	}
 
@@ -388,6 +393,10 @@ func (m Model) actionRow(i int, it actionItem, innerW, statusAt int) string {
 		body += m.Theme.Dim.Render("…")
 	case actionDenied:
 		body += m.Theme.StatusBad.Render("✗")
+	case actionUndecided:
+		// Same glyph the RBAC overlay uses for an undecided review —
+		// the action might still be allowed, so it must not read as ✗.
+		body += m.Theme.StatusWrn.Render("!")
 	}
 
 	// Final pad-to-innerW so renderSelected paints the highlight all
