@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.11.0](https://github.com/fmidev/kubetin/compare/v1.10.0...v1.11.0) (2026-12-17)
+
+
+### Features
+
+* **cluster:** watch Rancher Fleet bundles on manager clusters ([#113](https://github.com/fmidev/kubetin/issues/113)) ([65f7e7c](https://github.com/fmidev/kubetin/commit/65f7e7cdf8b1a0793c0644a3849b28956441726c))
+* **ui:** Rancher Fleet bundles view on key 7 ([#115](https://github.com/fmidev/kubetin/issues/115)) ([c9873a0](https://github.com/fmidev/kubetin/commit/c9873a057fe81511a1a5d3a657836fc4673052e6))
+
 ## [1.10.0](https://github.com/fmidev/kubetin/compare/v1.9.0...v1.10.0) (2026-09-12)
 
 
