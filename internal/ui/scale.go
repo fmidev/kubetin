@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -76,7 +77,11 @@ func (m Model) handleScaleConfirmKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyEnter:
-		n, err := strconv.Atoi(strings.TrimSpace(m.scaleConfirm.typed))
+		n, err := strconv.ParseInt(strings.TrimSpace(m.scaleConfirm.typed), 10, 32)
+		if errors.Is(err, strconv.ErrRange) {
+			m.scaleConfirm.errMsg = "replicas must be between 0 and 2147483647"
+			return m, nil
+		}
 		if err != nil {
 			m.scaleConfirm.errMsg = "not a number"
 			return m, nil
@@ -85,7 +90,8 @@ func (m Model) handleScaleConfirmKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.scaleConfirm.errMsg = "replicas must be ≥ 0"
 			return m, nil
 		}
-		if int32(n) == m.scaleConfirm.current {
+		replicas := int32(n)
+		if replicas == m.scaleConfirm.current {
 			m.scaleConfirm.errMsg = "already at this size"
 			return m, nil
 		}
@@ -93,10 +99,10 @@ func (m Model) handleScaleConfirmKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		ref := m.scaleConfirm.ref
+		m.scaleConfirm.typed = strconv.FormatInt(n, 10)
 		m.scaleConfirm.pending = true
 		cb := m.OnScale
 		focused := m.WatchedContext
-		replicas := int32(n)
 		return m, m.modalCmd(m.scaleConfirm.request, func() tea.Msg { return cb(focused, ref, replicas) })
 	case tea.KeyRunes:
 		// Digits only — ignore stray letters so the input never
